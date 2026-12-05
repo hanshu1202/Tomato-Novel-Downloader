@@ -1,0 +1,51 @@
+[
+  [
+    {
+      "domain": "tomatomtl.com",
+      "expirationDate": 1821768859,
+      "hostOnly": true,
+      "httpOnly": false,
+      "name": "machine_translation",
+      "path": "/",
+      "sameSite": "Lax",
+      "secure": false,
+      "session": false,
+      "value": "google"
+    },
+    {
+      "domain": "tomatomtl.com",
+      "expirationDate": 1816489418,
+      "hostOnly": true,
+      "httpOnly": false,
+      "name": "translator_button",
+      "path": "/",
+      "sameSite": "Lax",
+      "secure": false,
+      "session": false,
+      "value": "en"
+    },
+    {
+      "domain": "tomatomtl.com",
+      "hostOnly": true,
+      "httpOnly": false,
+      "name": "PHPSESSID",
+      "path": "/",
+      "sameSite": "Lax",
+      "secure": false,
+      "session": true,
+      "value": "a439e346844a05ab37522816db3a998f"
+    },
+    {
+      "domain": "tomatomtl.com",
+      "expirationDate": 1827406257.297373,
+      "hostOnly": true,
+      "httpOnly": false,
+      "name": "remember_6TpGq1xR_F05q3tke-JkBw",
+      "path": "/",
+      "sameSite": "Lax",
+      "secure": false,
+      "session": false,
+      "value": "Vm5DQPspcq7tV9yArYmLBImO%7EwuRderQnAsm9gcnmWYrWWgeQOUQR0ZYc"
+    }
+  ]
+]

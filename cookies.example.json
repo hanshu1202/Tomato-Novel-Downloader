@@ -1,0 +1,100 @@
+[
+  [
+    {
+      "domain": "tomatomtl.com",
+      "expirationDate": 1821768859,
+      "hostOnly": true,
+      "httpOnly": false,
+      "name": "machine_translation",
+      "path": "/",
+      "sameSite": "Lax",
+      "secure": false,
+      "session": false,
+      "value": "google"
+    },
+    {
+      "domain": "tomatomtl.com",
+      "expirationDate": 1816489418,
+      "hostOnly": true,
+      "httpOnly": false,
+      "name": "translator_button",
+      "path": "/",
+      "sameSite": "Lax",
+      "secure": false,
+      "session": false,
+      "value": "en"
+    },
+    {
+      "domain": "tomatomtl.com",
+      "hostOnly": true,
+      "httpOnly": false,
+      "name": "PHPSESSID",
+      "path": "/",
+      "sameSite": "Lax",
+      "secure": false,
+      "session": true,
+      "value": "YOUR_PHPSESSID_ACCOUNT_1"
+    },
+    {
+      "domain": "tomatomtl.com",
+      "expirationDate": 1827406257,
+      "hostOnly": true,
+      "httpOnly": false,
+      "name": "remember_6TpGq1xR_F05q3tke-JkBw",
+      "path": "/",
+      "sameSite": "Lax",
+      "secure": false,
+      "session": false,
+      "value": "YOUR_REMEMBER_TOKEN_ACCOUNT_1"
+    }
+  ],
+  [
+    {
+      "domain": "tomatomtl.com",
+      "expirationDate": 1821768859,
+      "hostOnly": true,
+      "httpOnly": false,
+      "name": "machine_translation",
+      "path": "/",
+      "sameSite": "Lax",
+      "secure": false,
+      "session": false,
+      "value": "google"
+    },
+    {
+      "domain": "tomatomtl.com",
+      "expirationDate": 1816489418,
+      "hostOnly": true,
+      "httpOnly": false,
+      "name": "translator_button",
+      "path": "/",
+      "sameSite": "Lax",
+      "secure": false,
+      "session": false,
+      "value": "en"
+    },
+    {
+      "domain": "tomatomtl.com",
+      "hostOnly": true,
+      "httpOnly": false,
+      "name": "PHPSESSID",
+      "path": "/",
+      "sameSite": "Lax",
+      "secure": false,
+      "session": true,
+      "value": "YOUR_PHPSESSID_ACCOUNT_2"
+    },
+    {
+      "domain": "tomatomtl.com",
+      "expirationDate": 1827406257,
+      "hostOnly": true,
+      "httpOnly": false,
+      "name": "remember_6TpGq1xR_F05q3tke-JkBw",
+      "path": "/",
+      "sameSite": "Lax",
+      "secure": false,
+      "session": false,
+      "value": "YOUR_REMEMBER_TOKEN_ACCOUNT_2"
+    }
+  ]
+]

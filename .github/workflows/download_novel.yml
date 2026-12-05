@@ -20,7 +20,7 @@ on:
 jobs:
   download:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
@@ -43,9 +43,14 @@ jobs:
         run: |
           playwright install --with-deps chromium
 
-      - name: Download novel chapters
+      - name: Download novel chapters (multi-account rotation)
         env:
           TOMATO_COOKIES: ${{ secrets.TOMATO_COOKIES }}
+          TOMATO_COOKIES_1: ${{ secrets.TOMATO_COOKIES_1 }}
+          TOMATO_COOKIES_2: ${{ secrets.TOMATO_COOKIES_2 }}
+          TOMATO_COOKIES_3: ${{ secrets.TOMATO_COOKIES_3 }}
+          TOMATO_COOKIES_4: ${{ secrets.TOMATO_COOKIES_4 }}
+          TOMATO_COOKIES_5: ${{ secrets.TOMATO_COOKIES_5 }}
         run: |
           START="${{ github.event.inputs.start_chapter }}"
           END="${{ github.event.inputs.end_chapter }}"
