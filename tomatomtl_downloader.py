@@ -33,31 +33,51 @@ async def setup_context(browser):
         record_video_dir=VIDEO_FOLDER,
         user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
     )
-    
-    cookies_secret = os.environ.get("TOMATO_COOKIES")
-    if cookies_secret:
+
+    # Try to load cookies from local file first (for local testing)
+    cookies = None
+    cookies_source = "none"
+
+    # 1. Check for local cookies.json file
+    if os.path.exists("cookies.json"):
         try:
-            cookies = json.loads(cookies_secret)
-            
+            with open("cookies.json", "r") as f:
+                cookies = json.load(f)
+            cookies_source = "local file"
+        except Exception as e:
+            print(f"⚠️ Failed to load cookies from local file: {e}")
+
+    # 2. Fall back to environment variable (for GitHub Actions)
+    if cookies is None:
+        cookies_secret = os.environ.get("TOMATO_COOKIES")
+        if cookies_secret:
+            try:
+                cookies = json.loads(cookies_secret)
+                cookies_source = "environment variable"
+            except json.JSONDecodeError:
+                print("⚠️ TOMATO_COOKIES secret is not valid JSON. Skipping injection.")
+            except Exception as e:
+                print(f"❌ Failed to parse cookies from env: {e}")
+
+    if cookies:
+        try:
             # --- COOKIE CLEANING LOGIC START ---
             valid_samesite = {"Strict", "Lax", "None"}
             cleaned_cookies = []
-            
+
             for cookie in cookies:
                 # If sameSite is present but invalid, change it to 'Lax'
                 if "sameSite" in cookie and cookie["sameSite"] not in valid_samesite:
                     cookie["sameSite"] = "Lax"
                 cleaned_cookies.append(cookie)
-            
+
             await context.add_cookies(cleaned_cookies)
-            print("✅ Successfully cleaned and injected cookies from secrets")
+            print(f"✅ Successfully cleaned and injected cookies from {cookies_source}")
             # --- COOKIE CLEANING LOGIC END ---
-            
-        except json.JSONDecodeError:
-            print("⚠️ TOMATO_COOKIES secret is not valid JSON. Skipping injection.")
+
         except Exception as e:
             print(f"❌ Failed to inject cookies: {e}")
-            
+
     return context
 
 async def get_novel_info(browser, novel_url):
@@ -67,9 +87,10 @@ async def get_novel_info(browser, novel_url):
     await stealth(page)
 
     try:
-        await page.goto(novel_url, wait_until="domcontentloaded", timeout=60000)
-        await asyncio.sleep(5) 
-        
+        await page.goto(novel_url, wait_until="domcontentloaded", timeout=120000)
+        # Wait for Anubis challenge to complete
+        await asyncio.sleep(8)
+
         title = await page.locator("h1, h2").first.text_content()
         title = (title or "Unknown Novel").strip()
         print(f"✅ Novel title: {title}")
@@ -107,11 +128,12 @@ async def fetch_chapter(browser, url):
     await stealth(page)
 
     try:
-        await page.goto(url, wait_until="domcontentloaded", timeout=60000)
-        await asyncio.sleep(3)
-        
+        await page.goto(url, wait_until="domcontentloaded", timeout=120000)
+        # Wait for Anubis challenge to complete
+        await asyncio.sleep(8)
+
         try:
-            await page.wait_for_selector("#chapter_content span.kxa", timeout=15000)
+            await page.wait_for_selector("#chapter_content span.kxa", timeout=20000)
         except:
             print("    ⚠️  Timeout waiting for content. Cloudflare might still be blocking.")
         
