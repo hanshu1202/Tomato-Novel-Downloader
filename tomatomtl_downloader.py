@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import asyncio 
 from playwright.async_api import async_playwright 
-from playwright_stealth import stealth 
+from playwright_stealth import stealth_async as stealth 
 from bs4 import BeautifulSoup 
 import time 
 import sys 
