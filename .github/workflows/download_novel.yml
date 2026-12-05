@@ -55,6 +55,13 @@ jobs:
             python tomatomtl_downloader.py "${{ github.event.inputs.novel_url }}" "$START" "$END"
           fi
 
+      - name: List recordings for debugging
+        run: |
+          echo "=== Recordings folder ==="
+          ls -la recordings/ 2>/dev/null || echo "No recordings folder"
+          echo "=== Downloaded novels folder ==="
+          ls -la downloaded_novels/ 2>/dev/null || echo "No downloaded_novels folder"
+
       - name: Upload novel as artifact
         uses: actions/upload-artifact@v4
         with:
