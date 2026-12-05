@@ -1,7 +1,16 @@
 #!/usr/bin/env python3
 import asyncio 
 from playwright.async_api import async_playwright 
-from playwright_stealth import stealth_async as stealth 
+# Handle different playwright_stealth versions
+try:
+    from playwright_stealth import stealth_async as stealth
+except ImportError:
+    try:
+        from playwright_stealth.stealth import stealth_async as stealth
+    except ImportError:
+        async def stealth(page):
+            """Fallback no-op if stealth not available"""
+            pass 
 from bs4 import BeautifulSoup 
 import time 
 import sys 
