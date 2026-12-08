@@ -43,14 +43,9 @@ jobs:
         run: |
           playwright install --with-deps chromium
 
-      - name: Download novel chapters (multi-account rotation)
+      - name: Download novel chapters
         env:
           TOMATO_COOKIES: ${{ secrets.TOMATO_COOKIES }}
-          TOMATO_COOKIES_1: ${{ secrets.TOMATO_COOKIES_1 }}
-          TOMATO_COOKIES_2: ${{ secrets.TOMATO_COOKIES_2 }}
-          TOMATO_COOKIES_3: ${{ secrets.TOMATO_COOKIES_3 }}
-          TOMATO_COOKIES_4: ${{ secrets.TOMATO_COOKIES_4 }}
-          TOMATO_COOKIES_5: ${{ secrets.TOMATO_COOKIES_5 }}
         run: |
           START="${{ github.event.inputs.start_chapter }}"
           END="${{ github.event.inputs.end_chapter }}"
