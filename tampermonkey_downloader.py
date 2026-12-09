@@ -436,23 +436,91 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
             }""")
             await page.wait_for_timeout(3000)
 
-            # 4. Configure via exposed API
+            # 4. Wait for panel to be fully rendered, then configure and auto-start
+            print("⚙️ Waiting for panel to be ready...")
+            panel_ready = False
+            for attempt in range(10):
+                try:
+                    result = await page.evaluate("""() => {
+                        const panel = document.getElementById('tmtl-panel-v7');
+                        const startBtn = document.getElementById('tmtl-start');
+                        const stopInput = document.getElementById('tmtl-stopcn');
+                        return {
+                            panelExists: !!panel,
+                            startBtnExists: !!startBtn,
+                            stopInputExists: !!stopInput,
+                            panelVisible: panel ? panel.style.display !== 'none' : false
+                        };
+                    }""")
+                    if result and result.get('panelExists') and result.get('startBtnExists') and result.get('stopInputExists'):
+                        panel_ready = True
+                        print(f"✅ Panel ready (attempt {attempt+1})")
+                        break
+                except:
+                    pass
+                print(f"   Waiting for panel... attempt {attempt+1}/10")
+                await page.wait_for_timeout(1000)
+
+            if not panel_ready:
+                print("⚠️ Panel not fully ready, continuing anyway...")
+
+            # 5. Configure via exposed API
             print(f"⚙️ Configuring: stop at ch {end_chapter}, delay 3000ms")
             await page.evaluate(f"""() => {{
                 if (window.__TMTL_API__) {{
                     window.__TMTL_API__.setConfig({end_chapter}, 3000);
                 }}
+                // Also set directly as fallback
+                const stopInput = document.getElementById('tmtl-stopcn');
+                const delayInput = document.getElementById('tmtl-delay');
+                if (stopInput) stopInput.value = {end_chapter};
+                if (delayInput) delayInput.value = 3000;
             }}""")
-            await page.wait_for_timeout(500)
+            await page.wait_for_timeout(1000)
 
-            # 5. Start collection
+            # 6. Start collection - try multiple ways
             print("▶ Starting collection...")
-            await page.evaluate("""() => {
-                if (window.__TMTL_API__) {
-                    window.__TMTL_API__.start();
-                }
-            }""")
-            await page.wait_for_timeout(3000)
+            for attempt in range(5):
+                try:
+                    # Try via API
+                    await page.evaluate("""() => {
+                        if (window.__TMTL_API__ && window.__TMTL_API__.start) {
+                            window.__TMTL_API__.start();
+                        }
+                    }""")
+
+                    # Also try clicking the button directly
+                    await page.evaluate("""() => {
+                        const btn = document.getElementById('tmtl-start');
+                        if (btn && btn.style.display !== 'none') {
+                            btn.click();
+                            return true;
+                        }
+                        return false;
+                    }""")
+
+                    await page.wait_for_timeout(2000)
+
+                    # Check if collection started
+                    status = await page.evaluate("""() => {
+                        if (window.__TMTL_API__) {
+                            return {
+                                status: window.__TMTL_API__.getStatus(),
+                                count: window.__TMTL_API__.getCollectedCount()
+                            };
+                        }
+                        return null;
+                    }""")
+
+                    if status and ('Collecting' in str(status.get('status', '')) or status.get('count', 0) > 0):
+                        print("✅ Collection started!")
+                        break
+
+                    print(f"   Attempt {attempt+1}/5 - waiting for collection to start...")
+                    await page.wait_for_timeout(2000)
+                except Exception as e:
+                    print(f"   Attempt {attempt+1} error: {e}")
+                    await page.wait_for_timeout(2000)
 
             # 6. Poll for completion with 5-minute hard limit
             print("⏳ Waiting for collection to complete (max 5 minutes)...")

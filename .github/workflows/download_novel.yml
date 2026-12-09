@@ -43,7 +43,7 @@ jobs:
         run: |
           playwright install --with-deps chromium
 
-      - name: Debug run - 5 min max, test chapters 101-105
+      - name: Run downloader (5 min max, auto-start/stop)
         env:
           DISPLAY: ":99"
           TOMATO_COOKIES: ${{ secrets.TOMATO_COOKIES }}
@@ -55,10 +55,13 @@ jobs:
           # Create recordings directory
           mkdir -p recordings
 
-          # Test with chapters 101-105
-          START="101"
-          END="105"
-          timeout 300 xvfb-run -a python tampermonkey_downloader.py "${{ github.event.inputs.novel_url }}" "$START" "$END" || true
+          START="${{ github.event.inputs.start_chapter }}"
+          END="${{ github.event.inputs.end_chapter }}"
+          if [ -z "$END" ]; then
+            xvfb-run -a python tampermonkey_downloader.py "${{ github.event.inputs.novel_url }}" "$START" "$END" || true
+          else
+            xvfb-run -a python tampermonkey_downloader.py "${{ github.event.inputs.novel_url }}" "$START" "$END" || true
+          fi
 
       - name: List recordings folder
         run: |
