@@ -20,7 +20,7 @@ on:
 jobs:
   download:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
@@ -43,7 +43,7 @@ jobs:
         run: |
           playwright install --with-deps chromium
 
-      - name: Download novel chapters (Tampermonkey + userscript) with recording
+      - name: Debug run - 3 min recording then stop
         env:
           DISPLAY: ":99"
         run: |
@@ -57,9 +57,9 @@ jobs:
           START="${{ github.event.inputs.start_chapter }}"
           END="${{ github.event.inputs.end_chapter }}"
           if [ -z "$END" ]; then
-            xvfb-run -a python tampermonkey_downloader.py "${{ github.event.inputs.novel_url }}" "$START" "$END"
+            timeout 180 xvfb-run -a python tampermonkey_downloader.py "${{ github.event.inputs.novel_url }}" "$START" "$END" || true
           else
-            xvfb-run -a python tampermonkey_downloader.py "${{ github.event.inputs.novel_url }}" "$START" "$END"
+            timeout 180 xvfb-run -a python tampermonkey_downloader.py "${{ github.event.inputs.novel_url }}" "$START" "$END" || true
           fi
 
       - name: List recordings folder
@@ -72,17 +72,18 @@ jobs:
           echo "=== Downloaded novels folder ==="
           ls -la downloaded_novels/ 2>/dev/null || echo "No downloaded_novels folder"
 
-      - name: Upload novel as artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: downloaded-novel
-          path: downloaded_novels/
-          retention-days: 7
-
       - name: Upload recording as artifact
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: browser-recording
           path: recordings/
+          retention-days: 7
+
+      - name: Upload novel as artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: downloaded-novel
+          path: downloaded_novels/
           retention-days: 7

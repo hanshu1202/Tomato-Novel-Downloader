@@ -418,10 +418,10 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
             }""")
             await page.wait_for_timeout(3000)
 
-            # 6. Poll for completion with 20-minute hard limit
-            print("⏳ Waiting for collection to complete (max 20 minutes)...")
-            max_wait = 20 * 60 * 1000  # 20 minutes hard limit
-            poll_interval = 15000  # 15 seconds
+            # 6. Poll for completion with 3-minute hard limit (for debug)
+            print("⏳ Waiting for collection to complete (max 3 minutes)...")
+            max_wait = 3 * 60 * 1000  # 3 minutes hard limit
+            poll_interval = 10000  # 10 seconds
             start_time = asyncio.get_event_loop().time() * 1000
             last_count = 0
             timeout_reached = False
@@ -429,10 +429,10 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
             while True:
                 await page.wait_for_timeout(poll_interval)
 
-                # Check if 20 minutes elapsed
+                # Check if 3 minutes elapsed
                 elapsed = asyncio.get_event_loop().time() * 1000 - start_time
                 if elapsed >= max_wait:
-                    print("⏰ 20-minute limit reached, stopping...")
+                    print("⏰ 3-minute limit reached, stopping...")
                     timeout_reached = True
                     break
 
