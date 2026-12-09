@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """
-TomatoMTL Downloader using Playwright + Tampermonkey extension + userscript.
-Runs headed under xvfb, loads unpacked Tampermonkey extension, installs userscript,
-navigates to chapter, fills start/end, clicks Start, waits for Download, saves artifact.
+TomatoMTL Downloader using Playwright with userscript injected directly.
+No Tampermonkey UI automation needed - inject the userscript logic into the page.
 """
 import asyncio
 import json
@@ -17,28 +16,30 @@ EXTENSION_DIR = Path(__file__).parent / "tampermonkey"
 OUTPUT_DIR = Path(__file__).parent / "downloaded_novels"
 OUTPUT_DIR.mkdir(exist_ok=True)
 
-# The userscript to inject (your Tampermonkey script)
-USERSCRIPT = r'''
-// ==UserScript==
-// @name         TomatoMTL Chapter Collector
-// @match        https://tomatomtl.com/book/*
-// @match        https://www.tomatomtl.com/book/*
-// @grant        GM_setValue
-// @grant        GM_getValue
-// @grant        GM_deleteValue
-// @run-at       document-idle
-// ==/UserScript==
-
-(function () {
+# ─── Userscript Logic (injected directly into page) ──────────────────────
+USERSCRIPT_CODE = r'''
+(() => {
     'use strict';
     const STORE_KEY = 'tmtl_collected';
     const CONFIG_KEY = 'tmtl_config';
     const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-    function loadCollected() { try { return JSON.parse(GM_getValue(STORE_KEY, '[]')); } catch { return []; } }
-    function saveCollected(arr) { GM_setValue(STORE_KEY, JSON.stringify(arr)); }
-    function loadConfig() { try { return JSON.parse(GM_getValue(CONFIG_KEY, '{}')); } catch { return {}; } }
-    function saveConfig(obj) { GM_setValue(CONFIG_KEY, JSON.stringify(obj)); }
+    // Polyfill GM_* functions using localStorage
+    window.GM_getValue = (key, defaultValue) => {
+        try { return JSON.parse(localStorage.getItem(key) || JSON.stringify(defaultValue)); }
+        catch { return defaultValue; }
+    };
+    window.GM_setValue = (key, value) => {
+        localStorage.setItem(key, JSON.stringify(value));
+    };
+    window.GM_deleteValue = (key) => {
+        localStorage.removeItem(key);
+    };
+
+    function loadCollected() { return GM_getValue(STORE_KEY, []); }
+    function saveCollected(arr) { GM_setValue(STORE_KEY, arr); }
+    function loadConfig() { return GM_getValue(CONFIG_KEY, {}); }
+    function saveConfig(obj) { GM_setValue(CONFIG_KEY, obj); }
 
     async function waitForContent(timeoutMs = 15000) {
         const start = Date.now();
@@ -266,6 +267,18 @@ USERSCRIPT = r'''
         }
     }
 
+    // Expose API for external control
+    window.__TMTL_API__ = {
+        setConfig: (stopAt, delay) => {
+            $('tmtl-stopcn').value = stopAt;
+            $('tmtl-delay').value = delay;
+        },
+        start: () => $('tmtl-start').click(),
+        getCollected: () => loadCollected(),
+        getStatus: () => $('tmtl-status').textContent,
+        getCollectedCount: () => loadCollected().length,
+    };
+
     // Only run on chapter pages (not book index)
     const parts = location.pathname.split('/').filter(Boolean);
     if (parts.length >= 3) {
@@ -291,7 +304,7 @@ def get_book_id(url):
 
 # ─── Main ────────────────────────────────────────────────────────────────
 async def run(start_chapter: int, end_chapter: int, novel_url: str):
-    print(f"🚀 Starting Tampermonkey downloader")
+    print(f"🚀 Starting TomatoMTL downloader (direct injection)")
     print(f"   Novel: {novel_url}")
     print(f"   Chapters: {start_chapter} → {end_chapter}")
     print(f"   Extension: {EXTENSION_DIR}")
@@ -302,9 +315,6 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
 
     novel_url = normalize_novel_url(novel_url)
     book_id = get_book_id(novel_url)
-
-    # Build first chapter URL pattern
-    first_chapter_url = f"https://tomatomtl.com/book/{book_id}/"  # will need actual chapter ID
 
     async with async_playwright() as p:
         # Launch headed Chromium with extension + xvfb
@@ -324,42 +334,7 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
         page = await context.new_page()
 
         try:
-            # 1. Open Tampermonkey dashboard to install userscript
-            print("📥 Installing userscript in Tampermonkey...")
-            await page.goto("chrome-extension://dhdgffkkebhmkfjojejmpbldmpobfkfo/dashboard.html#", wait_until="domcontentloaded", timeout=60000)
-            await page.wait_for_timeout(3000)
-
-            # Click "Create new script" button
-            try:
-                await page.click('text="Create new script"', timeout=10000)
-            except:
-                try:
-                    await page.click('button:has-text("New")', timeout=5000)
-                except:
-                    print("⚠️ Could not find 'Create new script' button, trying alternative...")
-                    await page.click('#new-script', timeout=5000)
-
-            await page.wait_for_timeout(2000)
-
-            # Fill the editor with our userscript
-            editor = page.locator('#editor, textarea, [role="textbox"]').first
-            await editor.fill(USERSCRIPT)
-            await page.wait_for_timeout(1000)
-
-            # Save (Ctrl+S or Save button)
-            try:
-                await page.keyboard.press("Control+S")
-                await page.wait_for_timeout(2000)
-            except:
-                try:
-                    await page.click('button:has-text("Save")', timeout=5000)
-                except:
-                    pass
-
-            print("✅ Userscript installed")
-
-            # 2. Navigate to the novel's first chapter page
-            # We need to find the actual chapter URL for start_chapter
+            # 1. Navigate to the novel page to find chapter links
             print(f"📖 Navigating to novel page to find chapter {start_chapter}...")
             await page.goto(novel_url, wait_until="domcontentloaded", timeout=120000)
             await page.wait_for_timeout(8000)
@@ -402,80 +377,126 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
 
             print(f"🎯 Starting at: {start_chapter_url}")
 
-            # 3. Navigate to the start chapter
+            # 2. Navigate to the start chapter
             await page.goto(start_chapter_url, wait_until="domcontentloaded", timeout=120000)
             await page.wait_for_timeout(5000)
 
-            # 4. Wait for userscript panel to appear and fill config
-            print("⚙️ Configuring userscript panel...")
-            await page.wait_for_selector('#tmtl-panel-v7', state='attached', timeout=30000)
-            await page.wait_for_timeout(2000)
+            # 3. Inject the userscript code directly
+            print("💉 Injecting userscript logic...")
+            await page.add_script_tag(content=USERSCRIPT_CODE)
+            await page.wait_for_timeout(3000)  # Wait for panel to build
 
-            # Fill stop chapter and delay
-            await page.fill('#tmtl-stopcn', str(end_chapter))
-            await page.fill('#tmtl-delay', '3000')
+            # 4. Configure via exposed API
+            print(f"⚙️ Configuring: stop at ch {end_chapter}, delay 3000ms")
+            await page.evaluate(f"""() => {{
+                if (window.__TMTL_API__) {{
+                    window.__TMTL_API__.setConfig({end_chapter}, 3000);
+                }}
+            }}""")
             await page.wait_for_timeout(500)
 
-            # Click Start Collect
-            print("▶ Clicking Start Collect...")
-            await page.click('#tmtl-start')
+            # 5. Start collection
+            print("▶ Starting collection...")
+            await page.evaluate("""() => {
+                if (window.__TMTL_API__) {
+                    window.__TMTL_API__.start();
+                }
+            }""")
             await page.wait_for_timeout(3000)
 
-            # 5. Poll for completion - wait for "Download .txt" to become clickable or status shows done
+            # 6. Poll for completion
             print("⏳ Waiting for collection to complete...")
-            max_wait = 30 * 60 * 1000  # 30 minutes
-            poll_interval = 10000  # 10 seconds
+            max_wait = 45 * 60 * 1000  # 45 minutes
+            poll_interval = 15000  # 15 seconds
             start_time = asyncio.get_event_loop().time() * 1000
+            last_count = 0
 
             while True:
                 await page.wait_for_timeout(poll_interval)
 
-                # Check status text
-                status_text = await page.locator('#tmtl-status').text_content()
-                collected_count = await page.locator('#tmtl-cc').text_content()
+                # Check status via API
+                result = await page.evaluate("""() => {
+                    if (window.__TMTL_API__) {
+                        return {
+                            status: window.__TMTL_API__.getStatus(),
+                            count: window.__TMTL_API__.getCollectedCount(),
+                            collected: window.__TMTL_API__.getCollected()
+                        };
+                    }
+                    return null;
+                }""")
 
-                print(f"   Status: {status_text} | Collected: {collected_count}")
+                if result:
+                    status_text = result['status']
+                    collected_count = result['count']
+                    collected_data = result['collected']
 
-                if '✅' in status_text or 'Done' in status_text or 'Reached stop chapter' in status_text:
-                    print("✅ Collection complete!")
-                    break
+                    print(f"   Status: {status_text} | Collected: {collected_count}")
 
-                if '⚠️' in status_text and ('No "Next Chapter"' in status_text or 'last chapter' in status_text):
-                    print("⚠️ Reached last chapter or no next button")
-                    break
+                    if collected_count > last_count:
+                        last_count = collected_count
+
+                    if '✅' in status_text or 'Done' in status_text or 'Reached stop chapter' in status_text:
+                        print("✅ Collection complete!")
+                        # Save the collected data
+                        if collected_data and len(collected_data) > 0:
+                            safe_title = slugify(f"novel_{book_id}") or "novel"
+                            filename = OUTPUT_DIR / f"{safe_title}_ch{start_chapter}_to_{end_chapter}.txt"
+
+                            with open(filename, "w", encoding="utf-8") as f:
+                                sep = '═' * 70
+                                for ch in collected_data:
+                                    f.write(f"{sep}\n{ch['title']}\n{sep}\n\n{ch['content']}\n\n\n")
+
+                            print(f"✅ Saved to: {filename}")
+                            return True
+                        break
+
+                    if '⚠️' in status_text and ('No "Next Chapter"' in status_text or 'last chapter' in status_text):
+                        print("⚠️ Reached last chapter or no next button")
+                        if collected_data and len(collected_data) > 0:
+                            safe_title = slugify(f"novel_{book_id}") or "novel"
+                            filename = OUTPUT_DIR / f"{safe_title}_ch{start_chapter}_to_{end_chapter}.txt"
+                            with open(filename, "w", encoding="utf-8") as f:
+                                sep = '═' * 70
+                                for ch in collected_data:
+                                    f.write(f"{sep}\n{ch['title']}\n{sep}\n\n{ch['content']}\n\n\n")
+                            print(f"✅ Saved partial to: {filename}")
+                            return True
+                        break
+
+                    if collected_count >= (end_chapter - start_chapter + 1):
+                        print("✅ Reached target chapter count!")
+                        if collected_data and len(collected_data) > 0:
+                            safe_title = slugify(f"novel_{book_id}") or "novel"
+                            filename = OUTPUT_DIR / f"{safe_title}_ch{start_chapter}_to_{end_chapter}.txt"
+                            with open(filename, "w", encoding="utf-8") as f:
+                                sep = '═' * 70
+                                for ch in collected_data:
+                                    f.write(f"{sep}\n{ch['title']}\n{sep}\n\n{ch['content']}\n\n\n")
+                            print(f"✅ Saved to: {filename}")
+                            return True
+                        break
 
                 if asyncio.get_event_loop().time() * 1000 - start_time > max_wait:
                     print("⏰ Timeout reached")
+                    # Try to save whatever we have
+                    result = await page.evaluate("""() => {
+                        if (window.__TMTL_API__) return window.__TMTL_API__.getCollected();
+                        return [];
+                    }""")
+                    if result and len(result) > 0:
+                        safe_title = slugify(f"novel_{book_id}") or "novel"
+                        filename = OUTPUT_DIR / f"{safe_title}_ch{start_chapter}_to_{end_chapter}.txt"
+                        with open(filename, "w", encoding="utf-8") as f:
+                            sep = '═' * 70
+                            for ch in result:
+                                f.write(f"{sep}\n{ch['title']}\n{sep}\n\n{ch['content']}\n\n\n")
+                        print(f"✅ Saved partial to: {filename}")
+                        return True
                     break
 
-            # 6. Click Download .txt
-            print("⬇ Clicking Download .txt...")
-            await page.click('#tmtl-dl')
-            await page.wait_for_timeout(3000)
-
-            # The download happens via blob URL - we need to get the content from GM storage
-            # Or intercept the download
-            # Better: execute script to get collected data and save locally
-            collected_data = await page.evaluate("""() => {
-                const collected = JSON.parse(GM_getValue('tmtl_collected', '[]'));
-                return collected;
-            }""")
-
-            if collected_data and len(collected_data) > 0:
-                # Save to file
-                safe_title = slugify(f"novel_{book_id}") or "novel"
-                filename = OUTPUT_DIR / f"{safe_title}_ch{start_chapter}_to_{end_chapter}.txt"
-
-                with open(filename, "w", encoding="utf-8") as f:
-                    sep = '═' * 70
-                    for ch in collected_data:
-                        f.write(f"{sep}\n{ch['title']}\n{sep}\n\n{ch['content']}\n\n\n")
-
-                print(f"✅ Saved to: {filename}")
-                return True
-            else:
-                print("❌ No collected data found")
-                return False
+            return False
 
         except Exception as e:
             print(f"❌ Error: {e}")
