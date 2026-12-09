@@ -386,18 +386,14 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
             await page.add_script_tag(content=USERSCRIPT_CODE)
             await page.wait_for_timeout(3000)  # Wait for panel to build (setTimeout 1800ms in script)
 
-            # Force panel build if not already built
+            # Force panel creation via exposed API
+            print("🔨 Forcing panel build...")
             await page.evaluate("""() => {
-                if (!document.getElementById('tmtl-panel-v7')) {
-                    // Re-trigger the build logic
-                    const parts = location.pathname.split('/').filter(Boolean);
-                    if (parts.length >= 3) {
-                        // The buildPanel function is inside IIFE, need to recreate
-                        // Just reload the script logic by evaluating it again
-                    }
+                if (window.__TMTL_API__ && window.__TMTL_API__.buildPanel) {
+                    window.__TMTL_API__.buildPanel();
                 }
             }""")
-            await page.wait_for_timeout(2000)
+            await page.wait_for_timeout(3000)
 
             # 4. Configure via exposed API
             print(f"⚙️ Configuring: stop at ch {end_chapter}, delay 3000ms")
@@ -430,8 +426,9 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
                 # Check status via API
                 result = await page.evaluate("""() => {
                     if (window.__TMTL_API__) {
+                        const status = window.__TMTL_API__.getStatus();
                         return {
-                            status: window.__TMTL_API__.getStatus(),
+                            status: status || 'panel not ready',
                             count: window.__TMTL_API__.getCollectedCount(),
                             collected: window.__TMTL_API__.getCollected()
                         };
@@ -440,7 +437,7 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
                 }""")
 
                 if result:
-                    status_text = result['status']
+                    status_text = result['status'] or ''
                     collected_count = result['count']
                     collected_data = result['collected']
 
