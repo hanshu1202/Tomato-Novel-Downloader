@@ -15,6 +15,8 @@ from playwright.async_api import async_playwright
 EXTENSION_DIR = Path(__file__).parent / "tampermonkey"
 OUTPUT_DIR = Path(__file__).parent / "downloaded_novels"
 OUTPUT_DIR.mkdir(exist_ok=True)
+RECORDING_DIR = Path(__file__).parent / "recordings"
+RECORDING_DIR.mkdir(exist_ok=True)
 
 # ─── Userscript Logic (injected directly into page) ──────────────────────
 USERSCRIPT_CODE = r'''
@@ -330,7 +332,10 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
             ],
         )
 
-        context = await browser.new_context()
+        context = await browser.new_context(
+            record_video_dir=str(RECORDING_DIR),
+            record_video_size={"width": 1920, "height": 1080}
+        )
         page = await context.new_page()
 
         try:
@@ -413,15 +418,23 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
             }""")
             await page.wait_for_timeout(3000)
 
-            # 6. Poll for completion
-            print("⏳ Waiting for collection to complete...")
-            max_wait = 45 * 60 * 1000  # 45 minutes
+            # 6. Poll for completion with 20-minute hard limit
+            print("⏳ Waiting for collection to complete (max 20 minutes)...")
+            max_wait = 20 * 60 * 1000  # 20 minutes hard limit
             poll_interval = 15000  # 15 seconds
             start_time = asyncio.get_event_loop().time() * 1000
             last_count = 0
+            timeout_reached = False
 
             while True:
                 await page.wait_for_timeout(poll_interval)
+
+                # Check if 20 minutes elapsed
+                elapsed = asyncio.get_event_loop().time() * 1000 - start_time
+                if elapsed >= max_wait:
+                    print("⏰ 20-minute limit reached, stopping...")
+                    timeout_reached = True
+                    break
 
                 # Check status via API
                 result = await page.evaluate("""() => {
@@ -488,8 +501,8 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
                             return True
                         break
 
-                if asyncio.get_event_loop().time() * 1000 - start_time > max_wait:
-                    print("⏰ Timeout reached")
+                if timeout_reached:
+                    print("⏰ 20-minute limit reached, saving whatever was collected...")
                     # Try to save whatever we have
                     result = await page.evaluate("""() => {
                         if (window.__TMTL_API__) return window.__TMTL_API__.getCollected();
@@ -502,8 +515,9 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
                             sep = '═' * 70
                             for ch in result:
                                 f.write(f"{sep}\n{ch['title']}\n{sep}\n\n{ch['content']}\n\n\n")
-                        print(f"✅ Saved partial to: {filename}")
+                        print(f"✅ Saved partial ({len(result)} chapters) to: {filename}")
                         return True
+                    print("❌ No chapters collected within 20 minutes")
                     break
 
             return False

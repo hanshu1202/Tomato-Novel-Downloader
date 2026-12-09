@@ -20,7 +20,7 @@ on:
 jobs:
   download:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 20
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
@@ -43,13 +43,16 @@ jobs:
         run: |
           playwright install --with-deps chromium
 
-      - name: Download novel chapters (Tampermonkey + userscript)
+      - name: Download novel chapters (Tampermonkey + userscript) with recording
         env:
           DISPLAY: ":99"
         run: |
           # Start xvfb for headed browser
           Xvfb :99 -screen 0 1920x1080x24 &
           sleep 2
+
+          # Create recordings directory
+          mkdir -p recordings
 
           START="${{ github.event.inputs.start_chapter }}"
           END="${{ github.event.inputs.end_chapter }}"
@@ -58,6 +61,11 @@ jobs:
           else
             xvfb-run -a python tampermonkey_downloader.py "${{ github.event.inputs.novel_url }}" "$START" "$END"
           fi
+
+      - name: List recordings folder
+        run: |
+          echo "=== Recordings folder ==="
+          ls -la recordings/ 2>/dev/null || echo "No recordings folder"
 
       - name: List downloaded novels folder
         run: |
@@ -69,4 +77,12 @@ jobs:
         with:
           name: downloaded-novel
           path: downloaded_novels/
+          retention-days: 7
+
+      - name: Upload recording as artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-recording
+          path: recordings/
           retention-days: 7
