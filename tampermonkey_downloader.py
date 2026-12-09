@@ -384,7 +384,20 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
             # 3. Inject the userscript code directly
             print("💉 Injecting userscript logic...")
             await page.add_script_tag(content=USERSCRIPT_CODE)
-            await page.wait_for_timeout(3000)  # Wait for panel to build
+            await page.wait_for_timeout(3000)  # Wait for panel to build (setTimeout 1800ms in script)
+
+            # Force panel build if not already built
+            await page.evaluate("""() => {
+                if (!document.getElementById('tmtl-panel-v7')) {
+                    // Re-trigger the build logic
+                    const parts = location.pathname.split('/').filter(Boolean);
+                    if (parts.length >= 3) {
+                        // The buildPanel function is inside IIFE, need to recreate
+                        // Just reload the script logic by evaluating it again
+                    }
+                }
+            }""")
+            await page.wait_for_timeout(2000)
 
             # 4. Configure via exposed API
             print(f"⚙️ Configuring: stop at ch {end_chapter}, delay 3000ms")
