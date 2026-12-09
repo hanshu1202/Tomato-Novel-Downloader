@@ -1,4 +1,4 @@
-name: Download TomatoMTL Novel
+name: Download TomatoMTL Novel (Tampermonkey)
 on:
   workflow_dispatch:
     inputs:
@@ -7,12 +7,12 @@ on:
         required: true
         type: string
       start_chapter:
-        description: "Start from chapter number (e.g. 1)"
+        description: "Start from chapter number (e.g. 101)"
         required: false
         default: "1"
         type: string
       end_chapter:
-        description: "End at chapter number (e.g. 50) — leave empty for ALL"
+        description: "End at chapter number (e.g. 200) — leave empty for ALL"
         required: false
         default: ""
         type: string
@@ -20,7 +20,7 @@ on:
 jobs:
   download:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
@@ -30,35 +30,37 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install system dependencies for Playwright
+      - name: Install system dependencies for Playwright + xvfb
         run: |
           sudo apt-get update
-          sudo apt-get install -y libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64
+          sudo apt-get install -y xvfb libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64
 
       - name: Install Python dependencies
         run: |
-          pip install playwright beautifulsoup4 playwright-stealth
+          pip install playwright
 
       - name: Install Playwright Chromium with system deps
         run: |
           playwright install --with-deps chromium
 
-      - name: Download novel chapters
+      - name: Download novel chapters (Tampermonkey + userscript)
         env:
-          TOMATO_COOKIES: ${{ secrets.TOMATO_COOKIES }}
+          DISPLAY: ":99"
         run: |
+          # Start xvfb for headed browser
+          Xvfb :99 -screen 0 1920x1080x24 &
+          sleep 2
+
           START="${{ github.event.inputs.start_chapter }}"
           END="${{ github.event.inputs.end_chapter }}"
           if [ -z "$END" ]; then
-            python tomatomtl_downloader.py "${{ github.event.inputs.novel_url }}" "$START"
+            xvfb-run -a python tampermonkey_downloader.py "${{ github.event.inputs.novel_url }}" "$START" "$END"
           else
-            python tomatomtl_downloader.py "${{ github.event.inputs.novel_url }}" "$START" "$END"
+            xvfb-run -a python tampermonkey_downloader.py "${{ github.event.inputs.novel_url }}" "$START" "$END"
           fi
 
-      - name: List recordings for debugging
+      - name: List downloaded novels folder
         run: |
-          echo "=== Recordings folder ==="
-          ls -la recordings/ 2>/dev/null || echo "No recordings folder"
           echo "=== Downloaded novels folder ==="
           ls -la downloaded_novels/ 2>/dev/null || echo "No downloaded_novels folder"
 
@@ -67,11 +69,4 @@ jobs:
         with:
           name: downloaded-novel
           path: downloaded_novels/
-          retention-days: 7
-
-      - name: Upload recordings as artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: browser-recordings
-          path: recordings/
           retention-days: 7
