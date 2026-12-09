@@ -18,6 +18,29 @@ OUTPUT_DIR.mkdir(exist_ok=True)
 RECORDING_DIR = Path(__file__).parent / "recordings"
 RECORDING_DIR.mkdir(exist_ok=True)
 
+def load_cookies():
+    """Load cookies from TOMATO_COOKIES env var."""
+    cookies_secret = os.environ.get("TOMATO_COOKIES")
+    if cookies_secret:
+        try:
+            cookies = json.loads(cookies_secret)
+            print("✅ Loaded cookies from TOMATO_COOKIES")
+            return cookies
+        except Exception as e:
+            print(f"❌ Failed to parse TOMATO_COOKIES: {e}")
+    print("⚠️ No cookies found in TOMATO_COOKIES")
+    return None
+
+def clean_cookies(cookies):
+    """Clean and validate cookies for Playwright."""
+    valid_samesite = {"Strict", "Lax", "None"}
+    cleaned = []
+    for cookie in cookies:
+        if "sameSite" in cookie and cookie["sameSite"] not in valid_samesite:
+            cookie["sameSite"] = "Lax"
+        cleaned.append(cookie)
+    return cleaned
+
 # ─── Userscript Logic (injected directly into page) ──────────────────────
 USERSCRIPT_CODE = r'''
 (() => {
@@ -336,6 +359,19 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
             record_video_dir=str(RECORDING_DIR),
             record_video_size={"width": 1920, "height": 1080}
         )
+
+        # Inject cookies for authentication
+        cookies = load_cookies()
+        if cookies:
+            cookies = clean_cookies(cookies)
+            try:
+                await context.add_cookies(cookies)
+                print("✅ Injected authentication cookies")
+            except Exception as e:
+                print(f"❌ Failed to inject cookies: {e}")
+        else:
+            print("⚠️ No cookies to inject - may hit Cloudflare/rate limits")
+
         page = await context.new_page()
 
         try:

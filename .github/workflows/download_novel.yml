@@ -46,6 +46,7 @@ jobs:
       - name: Debug run - 3 min recording then stop
         env:
           DISPLAY: ":99"
+          TOMATO_COOKIES: ${{ secrets.TOMATO_COOKIES }}
         run: |
           # Start xvfb for headed browser
           Xvfb :99 -screen 0 1920x1080x24 &
