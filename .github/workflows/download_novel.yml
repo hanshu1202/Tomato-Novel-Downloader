@@ -16,6 +16,11 @@ on:
         required: false
         default: ""
         type: string
+      mode:
+        description: "Download mode: fast (2.5s delay) or normal (5s delay)"
+        required: false
+        default: "fast"
+        type: string
 
 jobs:
   download:
@@ -43,7 +48,7 @@ jobs:
         run: |
           playwright install --with-deps chromium
 
-      - name: Run downloader (5 min max, auto-start/stop)
+      - name: Run downloader (30 min max, auto-start/stop)
         env:
           DISPLAY: ":99"
           TOMATO_COOKIES: ${{ secrets.TOMATO_COOKIES }}
@@ -57,10 +62,31 @@ jobs:
 
           START="${{ github.event.inputs.start_chapter }}"
           END="${{ github.event.inputs.end_chapter }}"
+          MODE="${{ github.event.inputs.mode }}"
           if [ -z "$END" ]; then
-            xvfb-run -a python tampermonkey_downloader.py "${{ github.event.inputs.novel_url }}" "$START" "$END" || true
+            xvfb-run -a python tampermonkey_downloader.py "${{ github.event.inputs.novel_url }}" "$START" "$END" "$MODE" || true
           else
-            xvfb-run -a python tampermonkey_downloader.py "${{ github.event.inputs.novel_url }}" "$START" "$END" || true
+            xvfb-run -a python tampermonkey_downloader.py "${{ github.event.inputs.novel_url }}" "$START" "$END" "$MODE" || true
+          fi
+
+      - name: Extract novel info for release
+        id: novel_info
+        run: |
+          # Find the downloaded txt file
+          TXT_FILE=$(find downloaded_novels -name "*.txt" | head -1)
+          if [ -f "$TXT_FILE" ]; then
+            # Extract title from filename (remove _ch{start}_to_{end}.txt)
+            NOVEL_TITLE=$(basename "$TXT_FILE" | sed 's/_ch[0-9]*_to_[0-9]*.txt$//')
+            # Extract book ID from novel URL
+            BOOK_ID=$(echo "${{ github.event.inputs.novel_url }}" | sed -E 's/.*book\/([0-9]+).*/\1/')
+            echo "novel_title=$NOVEL_TITLE" >> $GITHUB_OUTPUT
+            echo "book_id=$BOOK_ID" >> $GITHUB_OUTPUT
+            echo "txt_file=$TXT_FILE" >> $GITHUB_OUTPUT
+          else
+            echo "novel_title=Unknown Novel" >> $GITHUB_OUTPUT
+            BOOK_ID=$(echo "${{ github.event.inputs.novel_url }}" | sed -E 's/.*book\/([0-9]+).*/\1/')
+            echo "book_id=$BOOK_ID" >> $GITHUB_OUTPUT
+            echo "txt_file=" >> $GITHUB_OUTPUT
           fi
 
       - name: List recordings folder
@@ -88,3 +114,15 @@ jobs:
           name: downloaded-novel
           path: downloaded_novels/
           retention-days: 7
+
+      - name: Create Release and Upload Novel
+        uses: softprops/action-gh-release@v1
+        if: always() && steps.novel_info.outputs.txt_file != ''
+        with:
+          tag_name: novel-${{ steps.novel_info.outputs.book_id }}-ch${{ github.event.inputs.start_chapter }}-${{ github.event.inputs.end_chapter }}
+          name: "${{ steps.novel_info.outputs.novel_title }} (Ch ${{ github.event.inputs.start_chapter }}-${{ github.event.inputs.end_chapter }})"
+          files: ${{ steps.novel_info.outputs.txt_file }}
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

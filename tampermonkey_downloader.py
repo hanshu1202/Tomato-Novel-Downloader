@@ -125,11 +125,15 @@ EXTRACT_CONTENT_SCRIPT = r'''
 '''
 
 # ─── Main ────────────────────────────────────────────────────────────────
-async def run(start_chapter: int, end_chapter: int, novel_url: str):
+async def run(start_chapter: int, end_chapter: int, novel_url: str, mode: str = "fast"):
     print(f"🚀 Starting TomatoMTL downloader (Python-driven navigation)")
     print(f"   Novel: {novel_url}")
     print(f"   Chapters: {start_chapter} → {end_chapter}")
+    print(f"   Mode: {mode}")
     print(f"   Extension: {EXTENSION_DIR}")
+
+    # Delay based on mode
+    delay_ms = 2500 if mode == "fast" else 5000
 
     if not EXTENSION_DIR.exists():
         print(f"❌ Extension directory not found: {EXTENSION_DIR}")
@@ -329,7 +333,7 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
                 # Navigate to next chapter
                 print(f"   → Navigating to next chapter...")
                 await page.goto(next_btn_href, wait_until="domcontentloaded", timeout=120000)
-                await page.wait_for_timeout(2500)  # 2.5 second delay between chapters
+                await page.wait_for_timeout(delay_ms)  # Delay between chapters based on mode
 
             # 5. Save collected chapters
             if collected:
@@ -356,12 +360,13 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
 
 async def main():
     if len(sys.argv) < 4:
-        print("Usage: python tampermonkey_downloader.py <novel_url> <start_chapter> <end_chapter>")
+        print("Usage: python tampermonkey_downloader.py <novel_url> <start_chapter> <end_chapter> [mode]")
         sys.exit(1)
     novel_url = sys.argv[1]
     start_chapter = int(sys.argv[2])
     end_chapter = int(sys.argv[3])
-    success = await run(start_chapter, end_chapter, novel_url)
+    mode = sys.argv[4] if len(sys.argv) > 4 else "fast"
+    success = await run(start_chapter, end_chapter, novel_url, mode)
     sys.exit(0 if success else 1)
 
 if __name__ == "__main__":
