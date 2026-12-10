@@ -175,6 +175,13 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
             await page.goto(novel_url, wait_until="domcontentloaded", timeout=120000)
             await page.wait_for_timeout(8000)
 
+            # Extract novel title from the page
+            novel_title = await page.evaluate("""() => {
+                const h1 = document.querySelector('h1');
+                return h1 ? h1.textContent.trim() : 'Unknown Novel';
+            }""")
+            print(f"✅ Novel title: {novel_title}")
+
             chapter_links = await page.evaluate("""() => {
                 const links = [...document.querySelectorAll('a[href*="/book/"]')];
                 return links.map(l => ({ href: l.href, text: l.textContent?.trim() })).filter(l => l.href.match(/\/book\/\d+\/\d+/));
@@ -326,7 +333,7 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
 
             # 5. Save collected chapters
             if collected:
-                safe_title = slugify(f"novel_{book_id}") or "novel"
+                safe_title = slugify(novel_title) or "novel"
                 filename = OUTPUT_DIR / f"{safe_title}_ch{start_chapter}_to_{end_chapter}.txt"
                 with open(filename, "w", encoding="utf-8") as f:
                     for ch in collected:
