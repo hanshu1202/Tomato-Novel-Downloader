@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-TomatoMTL Downloader - injects the EXACT userscript logic (auto-resumes on navigation).
-The userscript runs on every chapter page, handles next-chapter clicking, and stops at target.
+TomatoMTL Downloader - Python-driven navigation with userscript for content extraction.
+Python controls the navigation loop, userscript just extracts chapter content.
 """
 import asyncio
 import json
@@ -52,31 +52,9 @@ def get_book_id(url):
     match = re.search(r"/book/(\d+)", url)
     return match.group(1) if match else None
 
-# ─── EXACT USERSRIPT (from your Tampermonkey) with minor params injection ──────────────────────
-USERSCRIPT_CODE = r'''
+# Simple content extraction script (no navigation, just extract from current page)
+EXTRACT_CONTENT_SCRIPT = r'''
 (() => {
-    'use strict';
-    const STORE_KEY = 'tmtl_collected';
-    const CONFIG_KEY = 'tmtl_config';
-    const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-    // Polyfill GM_* functions using localStorage
-    window.GM_getValue = (key, defaultValue) => {
-        try { return JSON.parse(localStorage.getItem(key) || JSON.stringify(defaultValue)); }
-        catch { return defaultValue; }
-    };
-    window.GM_setValue = (key, value) => {
-        localStorage.setItem(key, JSON.stringify(value));
-    };
-    window.GM_deleteValue = (key) => {
-        localStorage.removeItem(key);
-    };
-
-    function loadCollected() { return GM_getValue(STORE_KEY, []); }
-    function saveCollected(arr) { GM_setValue(STORE_KEY, arr); }
-    function loadConfig() { return GM_getValue(CONFIG_KEY, {}); }
-    function saveConfig(obj) { GM_setValue(CONFIG_KEY, obj); }
-
     async function waitForContent(timeoutMs = 15000) {
         const start = Date.now();
         while (Date.now() - start < timeoutMs) {
@@ -85,7 +63,7 @@ USERSCRIPT_CODE = r'''
                 const spans = article.querySelectorAll('span.kxa');
                 if (spans.length > 5) return true;
             }
-            await sleep(500);
+            await new Promise(r => setTimeout(r, 500));
         }
         return false;
     }
@@ -109,23 +87,17 @@ USERSCRIPT_CODE = r'''
                 return spans.map(s => s.getAttribute('transtext') || s.getAttribute('orgtext') || s.textContent.trim())
                     .filter(t => t.length > 0).join('\n\n');
             }
-            const clone = article.cloneNode(true);
-            clone.querySelectorAll('script,style,noscript,button,nav').forEach(n => n.remove());
-            clone.querySelectorAll('p').forEach(p => p.insertAdjacentText('afterend', '\n\n'));
-            const text = (clone.innerText ?? clone.textContent ?? '').trim();
-            if (text.length > 150) return text;
         }
-        const fallbacks = ['.chapter-content', '.chapterContent', '.read-content', '[class*="chapter-content"]', 'main', '#content'];
-        for (const sel of fallbacks) {
+        return '';
+    }
+
+    function getChapterTitle() {
+        const sels = ['#chapter_title', '.chapter-title', '.chapterTitle', '[class*="chapter-title"]', 'h1', 'h2'];
+        for (const sel of sels) {
             const el = document.querySelector(sel);
-            if (!el) continue;
-            const clone = el.cloneNode(true);
-            clone.querySelectorAll('script,style,noscript,button,nav,[class*="advert"],[class*="recommend"],[class*="sidebar"],[class*="comment"],[class*="footer"],[class*="header"]').forEach(n => n.remove());
-            clone.querySelectorAll('p').forEach(p => p.insertAdjacentText('afterend', '\n\n'));
-            const text = (clone.innerText ?? clone.textContent ?? '').trim();
-            if (text.length > 150) return text;
+            if (el?.textContent.trim().length > 1) return el.textContent.trim();
         }
-        return document.body?.innerText?.trim() ?? '';
+        return document.title.trim() || 'Unknown Chapter';
     }
 
     function findNextButton() {
@@ -142,194 +114,19 @@ USERSCRIPT_CODE = r'''
         return null;
     }
 
-    function getChapterTitle() {
-        const sels = ['#chapter_title', '.chapter-title', '.chapterTitle', '[class*="chapter-title"]', '[class*="chapter_title"]', 'h1', 'h2'];
-        for (const sel of sels) {
-            const el = document.querySelector(sel);
-            if (el?.textContent.trim().length > 1) return el.textContent.trim();
-        }
-        return document.title.trim() || 'Unknown Chapter';
-    }
-
-    function downloadTxt(chapters) {
-        if (chapters.length === 0) return;
-        const sep = '═'.repeat(70);
-        const body = chapters.map(c => `${sep}\n${c.title}\n${sep}\n\n${c.content}`).join('\n\n\n');
-        const first = chapters[0].num ?? '?';
-        const last = chapters[chapters.length - 1].num ?? '?';
-        const blob = new Blob([body], { type: 'text/plain;charset=utf-8' });
-        const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `TomatoMTL_ch${first}-${last}.txt` });
-        document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(a.href);
-    }
-
-    // Build UI panel
-    function buildPanel() {
-        if (document.getElementById('tmtl-panel-v7')) return;
-        const panel = document.createElement('div');
-        panel.id = 'tmtl-panel-v7';
-        panel.style.cssText = `position:fixed;bottom:24px;right:24px;z-index:2147483647;background:linear-gradient(180deg,#1a1a24 0%,#13131b 100%);color:#e8e8f0;border-radius:16px;width:320px;font-family:'Segoe UI',system-ui,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.06);font-size:13px;overflow:hidden;user-select:none;`;
-        panel.innerHTML = `
-            <div id="tmtl-header" style="display:flex;justify-content:space-between;align-items:center;padding:14px 16px;background:linear-gradient(90deg,#ff5470,#ff8a5b);cursor:move;">
-                <span style="font-weight:800;font-size:14px;color:#1a1a24;letter-spacing:.3px">🍅 TomatoMTL <span style="opacity:.65;font-weight:600">DL</span></span>
-                <button id="tmtl-min" title="Minimize" style="background:rgba(0,0,0,0.15);border:none;color:#1a1a24;cursor:pointer;font-size:14px;width:22px;height:22px;border-radius:6px;line-height:1;font-weight:700">−</button>
-            </div>
-            <div id="tmtl-body" style="padding:16px;user-select:text">
-                <div style="background:rgba(255,138,91,0.08);border:1px solid rgba(255,138,91,0.25);border-radius:10px;padding:10px 12px;margin-bottom:14px;font-size:11.5px;color:#b8b8c8;line-height:1.6">
-                    <div style="color:#ffb37a;font-weight:700;margin-bottom:4px">⚠ Reads rendered pages</div>
-                    1. Open the <b style="color:#e8e8f0">first chapter</b>.<br>2. Set <b style="color:#e8e8f0">Stop at ch#</b> below.<br>3. Click <b style="color:#7be08a">Start Collect</b>.<br>Keep this tab focused while running.
-                </div>
-                <div style="display:flex;gap:10px;margin-bottom:12px">
-                    <div style="flex:1"><label style="display:block;font-size:10.5px;color:#8a8a9c;margin-bottom:4px;text-transform:uppercase;letter-spacing:.4px">Stop at ch#</label><input id="tmtl-stopcn" type="number" value="100" style="width:100%;background:#0e0e15;color:#e8e8f0;border:1px solid #2a2a38;border-radius:8px;padding:7px 9px;font-size:13px;box-sizing:border-box;outline:none"></div>
-                    <div style="flex:1"><label style="display:block;font-size:10.5px;color:#8a8a9c;margin-bottom:4px;text-transform:uppercase;letter-spacing:.4px">Delay (ms)</label><input id="tmtl-delay" type="number" value="2500" min="2000" step="500" style="width:100%;background:#0e0e15;color:#e8e8f0;border:1px solid #2a2a38;border-radius:8px;padding:7px 9px;font-size:13px;box-sizing:border-box;outline:none"></div>
-                </div>
-                <div style="display:flex;gap:10px;margin-bottom:12px">
-                    <div style="flex:1;background:#0e0e15;border-radius:8px;padding:8px 10px;text-align:center"><div style="font-size:10px;color:#8a8a9c;text-transform:uppercase;letter-spacing:.4px">Current</div><div id="tmtl-cn" style="font-size:16px;font-weight:800;color:#6fb3ff">—</div></div>
-                    <div style="flex:1;background:#0e0e15;border-radius:8px;padding:8px 10px;text-align:center"><div style="font-size:10px;color:#8a8a9c;text-transform:uppercase;letter-spacing:.4px">Collected</div><div id="tmtl-cc" style="font-size:16px;font-weight:800;color:#7be08a">0</div></div>
-                </div>
-                <div id="tmtl-status" style="min-height:38px;background:#0e0e15;border-left:3px solid #ff8a5b;border-radius:0 8px 8px 0;padding:9px 11px;font-size:12px;color:#b8b8c8;line-height:1.5;margin-bottom:12px;word-break:break-word">Ready.</div>
-                <div style="display:flex;gap:8px;margin-bottom:8px">
-                    <button id="tmtl-start" style="flex:1;background:linear-gradient(180deg,#3ecf6a,#27ae53);color:#08230f;border:none;border-radius:9px;padding:10px 0;cursor:pointer;font-weight:700;font-size:13px;box-shadow:0 2px 8px rgba(62,207,106,0.3)">▶ Start Collect</button>
-                    <button id="tmtl-stop" style="flex:1;background:#2a2a38;color:#e8e8f0;border:none;border-radius:9px;padding:10px 0;cursor:pointer;font-size:13px;font-weight:600;display:none">■ Pause</button>
-                </div>
-                <div style="display:flex;gap:8px">
-                    <button id="tmtl-dl" style="flex:1;background:linear-gradient(180deg,#4f8cff,#2f6fe0);color:#fff;border:none;border-radius:9px;padding:9px 0;cursor:pointer;font-weight:700;font-size:12.5px;box-shadow:0 2px 8px rgba(79,140,255,0.3)">⬇ Download .txt</button>
-                    <button id="tmtl-clear" style="flex:1;background:rgba(255,90,90,0.12);color:#ff8c8c;border:1px solid rgba(255,90,90,0.3);border-radius:9px;padding:9px 0;cursor:pointer;font-size:12px;font-weight:600">🗑 Clear</button>
-                </div>
-            </div>
-        `;
-        document.body.appendChild(panel);
-
-        const $ = id => document.getElementById(id);
-        const status = msg => { $('tmtl-status').textContent = msg; };
-
-        // Draggable header
-        (function() {
-            const header = $('tmtl-header');
-            let dragging = false, offX = 0, offY = 0;
-            header.addEventListener('mousedown', e => { if (e.target.id === 'tmtl-min') return; dragging = true; const rect = panel.getBoundingClientRect(); offX = e.clientX - rect.left; offY = e.clientY - rect.top; panel.style.right = 'auto'; panel.style.bottom = 'auto'; panel.style.left = rect.left + 'px'; panel.style.top = rect.top + 'px'; });
-            document.addEventListener('mousemove', e => { if (!dragging) return; panel.style.left = (e.clientX - offX) + 'px'; panel.style.top = (e.clientY - offY) + 'px'; });
-            document.addEventListener('mouseup', () => { dragging = false; });
-        })();
-
-        function refreshDisplay() {
-            const n = getCurrentChapterNum();
-            const cc = loadCollected().length;
-            $('tmtl-cn').textContent = n ?? '?';
-            $('tmtl-cc').textContent = cc;
-        }
-        refreshDisplay();
-
-        $('tmtl-min').addEventListener('click', () => { const body = $('tmtl-body'); const visible = body.style.display !== 'none'; body.style.display = visible ? 'none' : 'block'; $('tmtl-min').textContent = visible ? '+' : '−'; });
-        $('tmtl-clear').addEventListener('click', () => { if (confirm('Clear all collected chapters?')) { saveCollected([]); saveConfig({}); refreshDisplay(); status('Cleared.'); } });
-        $('tmtl-dl').addEventListener('click', () => { downloadTxt(loadCollected()); });
-
-        let stopRequested = false;
-        $('tmtl-stop').addEventListener('click', () => { stopRequested = true; saveConfig({ ...loadConfig(), stopped: true }); status('⏸ Paused. Reload the page and click ▶ Start Collect to resume (or Download now).'); $('tmtl-stop').style.display = 'none'; $('tmtl-start').style.display = 'inline-block'; });
-
-        $('tmtl-start').addEventListener('click', async () => {
-            const stopAt = parseInt($('tmtl-stopcn').value) || 999999;
-            const delay = Math.max(2000, parseInt($('tmtl-delay').value) || 3500);
-            stopRequested = false;
-            saveConfig({ stopAt, delay, stopped: false });
-            $('tmtl-start').style.display = 'none';
-            $('tmtl-stop').style.display = 'inline-block';
-
-            status('⏳ Waiting for page to fully render…');
-            const loaded = await waitForContent();
-            if (!loaded) { status('⚠️ Timed out waiting for content. Try increasing delay or reloading the page.'); $('tmtl-start').style.display = 'inline-block'; $('tmtl-stop').style.display = 'none'; return; }
-
-            const curNum = getCurrentChapterNum();
-            if (curNum === null) { status('⚠️ Could not detect chapter number on this page. Make sure you are on a chapter page (not the book index).'); $('tmtl-start').style.display = 'inline-block'; $('tmtl-stop').style.display = 'none'; return; }
-
-            status(`Detected chapter ${curNum}. Collecting…`);
-            const collected = loadCollected();
-            const alreadyHave = collected.some(c => c.num === curNum);
-
-            if (!alreadyHave) {
-                const title = getChapterTitle();
-                const content = extractRenderedContent();
-                if (content.length < 50) { status(`⚠️ Chapter ${curNum}: extracted content is very short (${content.length} chars). Try scrolling the page fully, then start again.`); $('tmtl-start').style.display = 'inline-block'; $('tmtl-stop').style.display = 'none'; return; }
-                collected.push({ num: curNum, title, content });
-                saveCollected(collected);
-                $('tmtl-cc').textContent = collected.length;
-            }
-
-            if (curNum >= stopAt) { status(`✅ Reached stop chapter ${stopAt}. ${loadCollected().length} chapters ready — click ⬇ Download.`); $('tmtl-start').style.display = 'inline-block'; $('tmtl-stop').style.display = 'none'; return; }
-            if (stopRequested) { status('⏸ Paused.'); $('tmtl-start').style.display = 'inline-block'; $('tmtl-stop').style.display = 'none'; return; }
-
-            const nextBtn = findNextButton();
-            if (!nextBtn) { status(`⚠️ No "Next Chapter" button found on ch ${curNum}. You may be at the last chapter. Download what you have.`); $('tmtl-start').style.display = 'inline-block'; $('tmtl-stop').style.display = 'none'; return; }
-
-            status(`Ch ${curNum} ✓ — waiting ${delay}ms then navigating to next…`);
-            await sleep(delay);
-            if (stopRequested) { status('⏸ Paused before navigation.'); $('tmtl-start').style.display = 'inline-block'; $('tmtl-stop').style.display = 'none'; return; }
-            nextBtn.click();
-            if (nextBtn.tagName === 'A' && nextBtn.href) { location.href = nextBtn.href; }
-        });
-
-        // Auto-resume on page load (THE KEY PART - works on every chapter page)
-        const cfg = loadConfig();
-        if (cfg.stopAt && !cfg.stopped) {
-            $('tmtl-stopcn').value = cfg.stopAt;
-            $('tmtl-delay').value = cfg.delay ?? 3500;
-            status('⏳ Waiting for page to fully render before auto-resuming…');
-
-            waitForContent().then(async resumeLoaded => {
-                if (!resumeLoaded) { status('⚠️ Page not ready after 15s. Reload and try again.'); saveConfig({ ...cfg, stopped: true }); return; }
-                const curNum = getCurrentChapterNum();
-                const collected = loadCollected();
-                if (curNum !== null) {
-                    const alreadyHave = collected.some(c => c.num === curNum);
-                    if (!alreadyHave) {
-                        const title = getChapterTitle();
-                        const content = extractRenderedContent();
-                        if (content.length > 50) { collected.push({ num: curNum, title, content }); saveCollected(collected); }
-                    }
-                    refreshDisplay();
-                    if (curNum >= cfg.stopAt) { status(`✅ Done! ${loadCollected().length} chapters collected. Click ⬇ Download.`); saveConfig({ ...cfg, stopped: true }); return; }
-                    const delay = cfg.delay ?? 3500;
-                    status(`Auto-resuming… ch ${curNum} collected. Next in ${delay}ms.`);
-                    setTimeout(() => {
-                        const nextBtn = findNextButton();
-                        if (!nextBtn) { status(`⚠️ No "Next Chapter" button found. Download what you have.`); saveConfig({ ...cfg, stopped: true }); return; }
-                        nextBtn.click();
-                        if (nextBtn.tagName === 'A' && nextBtn.href) { location.href = nextBtn.href; }
-                    }, delay);
-                }
-            });
-        } else {
-            refreshDisplay();
-            const n = loadCollected().length;
-            if (n > 0) status(`${n} chapters already saved. Continue collecting or Download now.`);
-        }
-    }
-
-    // Expose API for external control
-    window.__TMTL_API__ = {
-        buildPanel: buildPanel,
-        setConfig: (stopAt, delay) => {
-            const $ = id => document.getElementById(id);
-            if ($('tmtl-stopcn')) $('tmtl-stopcn').value = stopAt;
-            if ($('tmtl-delay')) $('tmtl-delay').value = delay;
-        },
-        start: () => { const btn = document.getElementById('tmtl-start'); if (btn) btn.click(); },
-        getCollected: () => loadCollected(),
-        getStatus: () => { const el = document.getElementById('tmtl-status'); return el ? el.textContent : 'panel not ready'; },
-        getCollectedCount: () => loadCollected().length,
+    return {
+        waitForContent,
+        getCurrentChapterNum,
+        extractRenderedContent,
+        getChapterTitle,
+        findNextButton
     };
-
-    // Run on chapter pages (path has at least 3 parts: /book/ID/CHAP)
-    const parts = location.pathname.split('/').filter(Boolean);
-    if (parts.length >= 3) {
-        if (document.readyState === 'complete') { setTimeout(buildPanel, 1800); }
-        else { window.addEventListener('load', () => setTimeout(buildPanel, 1800)); }
-    }
 })();
 '''
 
 # ─── Main ────────────────────────────────────────────────────────────────
 async def run(start_chapter: int, end_chapter: int, novel_url: str):
-    print(f"🚀 Starting TomatoMTL downloader (exact userscript logic)")
+    print(f"🚀 Starting TomatoMTL downloader (Python-driven navigation)")
     print(f"   Novel: {novel_url}")
     print(f"   Chapters: {start_chapter} → {end_chapter}")
     print(f"   Extension: {EXTENSION_DIR}")
@@ -380,7 +177,7 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
 
             chapter_links = await page.evaluate("""() => {
                 const links = [...document.querySelectorAll('a[href*="/book/"]')];
-                return links.map(l => ({ href: l.href, text: l.textContent?.trim() })).filter(l => l.href.match(/\\/book\\/\\d+\\/\\d+/));
+                return links.map(l => ({ href: l.href, text: l.textContent?.trim() })).filter(l => l.href.match(/\/book\/\d+\/\d+/));
             }""")
 
             seen = set()
@@ -413,118 +210,133 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
 
             print(f"🎯 Starting at chapter {start_chapter}: {start_chapter_url}")
 
-            # 2. Navigate to start chapter - userscript will auto-run on this page
+            # 2. Navigate to start chapter
             await page.goto(start_chapter_url, wait_until="domcontentloaded", timeout=120000)
             await page.wait_for_timeout(5000)
 
-            # 3. Inject the EXACT userscript (it will auto-build panel on this chapter page)
-            print("💉 Injecting userscript...")
-            await page.add_script_tag(content=USERSCRIPT_CODE)
-            await page.wait_for_timeout(3000)
+            # 3. Inject extraction helper
+            print("💉 Injecting content extraction helper...")
+            helpers = await page.evaluate(EXTRACT_CONTENT_SCRIPT)
 
-            # 4. Configure stop chapter & delay, then auto-start
-            print(f"⚙️ Configuring: stop at ch {end_chapter}, delay 3000ms")
-            await page.evaluate(f"""() => {{
-                if (window.__TMTL_API__) {{
-                    window.__TMTL_API__.setConfig({end_chapter}, 3000);
-                }}
-                const stopInput = document.getElementById('tmtl-stopcn');
-                const delayInput = document.getElementById('tmtl-delay');
-                if (stopInput) stopInput.value = {end_chapter};
-                if (delayInput) delayInput.value = 3000;
-            }}""")
-            await page.wait_for_timeout(1000)
+            # 4. Collect chapters in a loop (Python-driven)
+            collected = []
+            current_url = start_chapter_url
+            max_iterations = end_chapter - start_chapter + 1
+            start_time = asyncio.get_event_loop().time()
+            max_time = 5 * 60  # 5 minutes
 
-            # 5. Start collection
-            print("▶ Starting collection...")
-            for attempt in range(5):
-                try:
-                    await page.evaluate("""() => {
-                        if (window.__TMTL_API__ && window.__TMTL_API__.start) {
-                            window.__TMTL_API__.start();
-                        }
-                    }""")
-                    await page.evaluate("""() => {
-                        const btn = document.getElementById('tmtl-start');
-                        if (btn && btn.style.display !== 'none') btn.click();
-                    }""")
-                    await page.wait_for_timeout(2000)
-
-                    status = await page.evaluate("""() => {
-                        if (window.__TMTL_API__) {
-                            return { status: window.__TMTL_API__.getStatus(), count: window.__TMTL_API__.getCollectedCount() };
-                        }
-                        return null;
-                    }""")
-
-                    if status and ('Collecting' in str(status.get('status', '')) or status.get('count', 0) > 0):
-                        print("✅ Collection started!")
-                        break
-                    print(f"   Attempt {attempt+1}/5 - waiting...")
-                    await page.wait_for_timeout(2000)
-                except Exception as e:
-                    print(f"   Attempt {attempt+1} error: {e}")
-                    await page.wait_for_timeout(2000)
-
-            # 6. Poll for completion (userscript handles navigation between chapters)
-            print("⏳ Waiting for collection to complete (max 5 minutes)...")
-            max_wait = 5 * 60 * 1000
-            poll_interval = 10000
-            start_time = asyncio.get_event_loop().time() * 1000
-
-            while True:
-                await page.wait_for_timeout(poll_interval)
-
-                elapsed = asyncio.get_event_loop().time() * 1000 - start_time
-                if elapsed >= max_wait:
-                    print("⏰ 5-minute limit reached")
+            print(f"📥 Starting collection loop...")
+            for iteration in range(max_iterations):
+                elapsed = asyncio.get_event_loop().time() - start_time
+                if elapsed >= max_time:
+                    print(f"⏰ 5-minute limit reached at iteration {iteration}")
                     break
 
-                result = await page.evaluate("""() => {
-                    if (window.__TMTL_API__) {
-                        return {
-                            status: window.__TMTL_API__.getStatus(),
-                            count: window.__TMTL_API__.getCollectedCount(),
-                            collected: window.__TMTL_API__.getCollected()
-                        };
+                # Wait for content to load
+                print(f"   [{iteration+1}/{max_iterations}] Waiting for content...")
+                loaded = await page.evaluate("""async () => {
+                    const start = Date.now();
+                    while (Date.now() - start < 15000) {
+                        const article = document.querySelector('#chapter_content, article[id*="chapter"]');
+                        if (article) {
+                            const spans = article.querySelectorAll('span.kxa');
+                            if (spans.length > 5) return true;
+                        }
+                        await new Promise(r => setTimeout(r, 500));
+                    }
+                    return false;
+                }""")
+
+                if not loaded:
+                    print(f"   ⚠️ Content didn't load, skipping...")
+                    break
+
+                # Extract chapter info
+                chapter_num = await page.evaluate("""() => {
+                    const headings = [...document.querySelectorAll('h1,h2,h3,[class*="title"]')];
+                    for (const h of headings) {
+                        const t = h.textContent.trim();
+                        const m = t.match(/(?:chapter|chap\\.?|ch\\.?|第)\\s*#?(\\d+)/i) || t.match(/^(\\d+)[.\\s:]/);
+                        if (m) return parseInt(m[1]);
                     }
                     return null;
                 }""")
 
-                if result:
-                    status_text = result['status'] or ''
-                    collected_count = result['count']
-                    collected_data = result['collected']
+                chapter_title = await page.evaluate("""() => {
+                    const sels = ['#chapter_title', '.chapter-title', '.chapterTitle', '[class*="chapter-title"]', 'h1', 'h2'];
+                    for (const sel of sels) {
+                        const el = document.querySelector(sel);
+                        if (el?.textContent.trim().length > 1) return el.textContent.trim();
+                    }
+                    return document.title.trim() || 'Unknown Chapter';
+                }""")
 
-                    print(f"   Status: {status_text} | Collected: {collected_count}")
+                content = await page.evaluate("""() => {
+                    const article = document.querySelector('#chapter_content, article[id*="chapter"]');
+                    if (article) {
+                        const spans = [...article.querySelectorAll('span.kxa')];
+                        if (spans.length > 0) {
+                            return spans.map(s => s.getAttribute('transtext') || s.getAttribute('orgtext') || s.textContent.trim())
+                                .filter(t => t.length > 0).join('\\n\\n');
+                        }
+                    }
+                    return '';
+                }""")
 
-                    if '✅' in status_text or 'Done' in status_text or 'Reached stop chapter' in status_text:
-                        print("✅ Collection complete!")
-                        if collected_data and len(collected_data) > 0:
-                            safe_title = slugify(f"novel_{book_id}") or "novel"
-                            filename = OUTPUT_DIR / f"{safe_title}_ch{start_chapter}_to_{end_chapter}.txt"
-                            with open(filename, "w", encoding="utf-8") as f:
-                                sep = '═' * 70
-                                for ch in collected_data:
-                                    f.write(f"{sep}\n{ch['title']}\n{sep}\n\n{ch['content']}\n\n\n")
-                            print(f"✅ Saved to: {filename}")
-                            return True
-                        break
+                if chapter_num and content and len(content) > 50:
+                    collected.append({
+                        'num': chapter_num,
+                        'title': chapter_title,
+                        'content': content
+                    })
+                    print(f"   ✅ Ch {chapter_num}: {chapter_title} ({len(content)} chars)")
+                else:
+                    print(f"   ⚠️ Failed to extract chapter (num={chapter_num}, content={len(content) if content else 0} chars)")
 
-                    if '⚠️' in status_text and ('No "Next Chapter"' in status_text or 'last chapter' in status_text):
-                        print("⚠️ Reached last chapter or no next button")
-                        if collected_data and len(collected_data) > 0:
-                            safe_title = slugify(f"novel_{book_id}") or "novel"
-                            filename = OUTPUT_DIR / f"{safe_title}_ch{start_chapter}_to_{end_chapter}.txt"
-                            with open(filename, "w", encoding="utf-8") as f:
-                                sep = '═' * 70
-                                for ch in collected_data:
-                                    f.write(f"{sep}\n{ch['title']}\n{sep}\n\n{ch['content']}\n\n\n")
-                            print(f"✅ Saved partial to: {filename}")
-                            return True
-                        break
+                # Check if we reached end chapter
+                if chapter_num and chapter_num >= end_chapter:
+                    print(f"✅ Reached end chapter {end_chapter}")
+                    break
 
-            return False
+                # Find and click Next button
+                next_btn_href = await page.evaluate("""() => {
+                    const candidates = [...document.querySelectorAll('a,button')];
+                    const nextPatterns = [/next\\s*chapter/i, /next\\s*ch/i, /下一章/, /next/i];
+                    for (const pat of nextPatterns) {
+                        for (const el of candidates) {
+                            const text = (el.textContent || '').trim();
+                            const aria = el.getAttribute('aria-label') || '';
+                            const title = el.getAttribute('title') || '';
+                            if (pat.test(text) || pat.test(aria) || pat.test(title)) {
+                                return el.tagName === 'A' ? el.href : null;
+                            }
+                        }
+                    }
+                    return null;
+                }""")
+
+                if not next_btn_href:
+                    print(f"   ⚠️ No Next button found, stopping")
+                    break
+
+                # Navigate to next chapter
+                print(f"   → Navigating to next chapter...")
+                await page.goto(next_btn_href, wait_until="domcontentloaded", timeout=120000)
+                await page.wait_for_timeout(3000)  # Wait between chapters
+
+            # 5. Save collected chapters
+            if collected:
+                safe_title = slugify(f"novel_{book_id}") or "novel"
+                filename = OUTPUT_DIR / f"{safe_title}_ch{start_chapter}_to_{end_chapter}.txt"
+                with open(filename, "w", encoding="utf-8") as f:
+                    sep = '═' * 70
+                    for ch in collected:
+                        f.write(f"{sep}\n{ch['title']}\n{sep}\n\n{ch['content']}\n\n\n")
+                print(f"✅ Saved {len(collected)} chapters to: {filename}")
+                return True
+            else:
+                print("❌ No chapters collected")
+                return False
 
         except Exception as e:
             print(f"❌ Error: {e}")
@@ -532,6 +344,7 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
             traceback.print_exc()
             return False
         finally:
+            await page.wait_for_timeout(2000)  # Let recording finish
             await browser.close()
 
 async def main():
