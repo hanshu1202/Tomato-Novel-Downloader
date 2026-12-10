@@ -223,7 +223,7 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
             current_url = start_chapter_url
             max_iterations = end_chapter - start_chapter + 1
             start_time = asyncio.get_event_loop().time()
-            max_time = 5 * 60  # 5 minutes
+            max_time = 30 * 60  # 30 minutes
 
             print(f"📥 Starting collection loop...")
             for iteration in range(max_iterations):
@@ -322,16 +322,16 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
                 # Navigate to next chapter
                 print(f"   → Navigating to next chapter...")
                 await page.goto(next_btn_href, wait_until="domcontentloaded", timeout=120000)
-                await page.wait_for_timeout(3000)  # Wait between chapters
+                await page.wait_for_timeout(5000)  # 5 second delay between chapters to avoid rate limits
 
             # 5. Save collected chapters
             if collected:
                 safe_title = slugify(f"novel_{book_id}") or "novel"
                 filename = OUTPUT_DIR / f"{safe_title}_ch{start_chapter}_to_{end_chapter}.txt"
                 with open(filename, "w", encoding="utf-8") as f:
-                    sep = '═' * 70
                     for ch in collected:
-                        f.write(f"{sep}\n{ch['title']}\n{sep}\n\n{ch['content']}\n\n\n")
+                        # Simple format: just chapter title without separator lines
+                        f.write(f"{ch['title']}\n\n{ch['content']}\n\n\n")
                 print(f"✅ Saved {len(collected)} chapters to: {filename}")
                 return True
             else:
