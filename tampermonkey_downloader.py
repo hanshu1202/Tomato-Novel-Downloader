@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-TomatoMTL Downloader using Playwright with userscript injected directly.
-No Tampermonkey UI automation needed - inject the userscript logic into the page.
+TomatoMTL Downloader - injects the EXACT userscript logic (auto-resumes on navigation).
+The userscript runs on every chapter page, handles next-chapter clicking, and stops at target.
 """
 import asyncio
 import json
@@ -19,7 +19,6 @@ RECORDING_DIR = Path(__file__).parent / "recordings"
 RECORDING_DIR.mkdir(exist_ok=True)
 
 def load_cookies():
-    """Load cookies from TOMATO_COOKIES env var."""
     cookies_secret = os.environ.get("TOMATO_COOKIES")
     if cookies_secret:
         try:
@@ -32,7 +31,6 @@ def load_cookies():
     return None
 
 def clean_cookies(cookies):
-    """Clean and validate cookies for Playwright."""
     valid_samesite = {"Strict", "Lax", "None"}
     cleaned = []
     for cookie in cookies:
@@ -41,7 +39,20 @@ def clean_cookies(cookies):
         cleaned.append(cookie)
     return cleaned
 
-# ─── Userscript Logic (injected directly into page) ──────────────────────
+def slugify(text):
+    text = re.sub(r"[^\w\s-]", "", text).strip().lower()
+    return re.sub(r"[\s_-]+", "_", text)
+
+def normalize_novel_url(url):
+    url = url.strip().rstrip("/")
+    match = re.match(r"(https?://(?:www\.)?tomatomtl\.com/book/[^/]+)", url, re.I)
+    return match.group(1) if match else url
+
+def get_book_id(url):
+    match = re.search(r"/book/(\d+)", url)
+    return match.group(1) if match else None
+
+# ─── EXACT USERSRIPT (from your Tampermonkey) with minor params injection ──────────────────────
 USERSCRIPT_CODE = r'''
 (() => {
     'use strict';
@@ -256,12 +267,13 @@ USERSCRIPT_CODE = r'''
             if (nextBtn.tagName === 'A' && nextBtn.href) { location.href = nextBtn.href; }
         });
 
-        // Auto-resume
+        // Auto-resume on page load (THE KEY PART - works on every chapter page)
         const cfg = loadConfig();
         if (cfg.stopAt && !cfg.stopped) {
             $('tmtl-stopcn').value = cfg.stopAt;
             $('tmtl-delay').value = cfg.delay ?? 3500;
             status('⏳ Waiting for page to fully render before auto-resuming…');
+
             waitForContent().then(async resumeLoaded => {
                 if (!resumeLoaded) { status('⚠️ Page not ready after 15s. Reload and try again.'); saveConfig({ ...cfg, stopped: true }); return; }
                 const curNum = getCurrentChapterNum();
@@ -294,17 +306,19 @@ USERSCRIPT_CODE = r'''
 
     // Expose API for external control
     window.__TMTL_API__ = {
+        buildPanel: buildPanel,
         setConfig: (stopAt, delay) => {
-            $('tmtl-stopcn').value = stopAt;
-            $('tmtl-delay').value = delay;
+            const $ = id => document.getElementById(id);
+            if ($('tmtl-stopcn')) $('tmtl-stopcn').value = stopAt;
+            if ($('tmtl-delay')) $('tmtl-delay').value = delay;
         },
-        start: () => $('tmtl-start').click(),
+        start: () => { const btn = document.getElementById('tmtl-start'); if (btn) btn.click(); },
         getCollected: () => loadCollected(),
-        getStatus: () => $('tmtl-status').textContent,
+        getStatus: () => { const el = document.getElementById('tmtl-status'); return el ? el.textContent : 'panel not ready'; },
         getCollectedCount: () => loadCollected().length,
     };
 
-    // Only run on chapter pages (not book index)
+    // Run on chapter pages (path has at least 3 parts: /book/ID/CHAP)
     const parts = location.pathname.split('/').filter(Boolean);
     if (parts.length >= 3) {
         if (document.readyState === 'complete') { setTimeout(buildPanel, 1800); }
@@ -313,23 +327,9 @@ USERSCRIPT_CODE = r'''
 })();
 '''
 
-# ─── Helpers ─────────────────────────────────────────────────────────────
-def slugify(text):
-    text = re.sub(r"[^\w\s-]", "", text).strip().lower()
-    return re.sub(r"[\s_-]+", "_", text)
-
-def normalize_novel_url(url):
-    url = url.strip().rstrip("/")
-    match = re.match(r"(https?://(?:www\.)?tomatomtl\.com/book/[^/]+)", url, re.I)
-    return match.group(1) if match else url
-
-def get_book_id(url):
-    match = re.search(r"/book/(\d+)", url)
-    return match.group(1) if match else None
-
 # ─── Main ────────────────────────────────────────────────────────────────
 async def run(start_chapter: int, end_chapter: int, novel_url: str):
-    print(f"🚀 Starting TomatoMTL downloader (direct injection)")
+    print(f"🚀 Starting TomatoMTL downloader (exact userscript logic)")
     print(f"   Novel: {novel_url}")
     print(f"   Chapters: {start_chapter} → {end_chapter}")
     print(f"   Extension: {EXTENSION_DIR}")
@@ -342,9 +342,8 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
     book_id = get_book_id(novel_url)
 
     async with async_playwright() as p:
-        # Launch headed Chromium with extension + xvfb
         browser = await p.chromium.launch(
-            headless=False,  # headed for extension
+            headless=False,
             args=[
                 f"--disable-extensions-except={EXTENSION_DIR}",
                 f"--load-extension={EXTENSION_DIR}",
@@ -360,7 +359,6 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
             record_video_size={"width": 1920, "height": 1080}
         )
 
-        # Inject cookies for authentication
         cookies = load_cookies()
         if cookies:
             cookies = clean_cookies(cookies)
@@ -370,23 +368,21 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
             except Exception as e:
                 print(f"❌ Failed to inject cookies: {e}")
         else:
-            print("⚠️ No cookies to inject - may hit Cloudflare/rate limits")
+            print("⚠️ No cookies to inject")
 
         page = await context.new_page()
 
         try:
-            # 1. Navigate to the novel page to find chapter links
+            # 1. Navigate to novel page to find chapter links
             print(f"📖 Navigating to novel page to find chapter {start_chapter}...")
             await page.goto(novel_url, wait_until="domcontentloaded", timeout=120000)
             await page.wait_for_timeout(8000)
 
-            # Extract chapter links
             chapter_links = await page.evaluate("""() => {
                 const links = [...document.querySelectorAll('a[href*="/book/"]')];
                 return links.map(l => ({ href: l.href, text: l.textContent?.trim() })).filter(l => l.href.match(/\\/book\\/\\d+\\/\\d+/));
             }""")
 
-            # Deduplicate and sort
             seen = set()
             chapters = []
             for ch in chapter_links:
@@ -400,7 +396,7 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
 
             print(f"📚 Found {len(chapters)} chapters")
 
-            # Find the start chapter URL
+            # Find start chapter URL
             start_chapter_url = None
             for i, ch in enumerate(chapters):
                 num_match = re.search(r'(?:chapter|chap|ch)[\s#:]*(\d+)', ch['text'], re.I)
@@ -408,7 +404,6 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
                     start_chapter_url = ch['href']
                     break
 
-            # Fallback: use the nth chapter link
             if not start_chapter_url and start_chapter <= len(chapters):
                 start_chapter_url = chapters[start_chapter - 1]['href']
 
@@ -416,61 +411,23 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
                 print(f"❌ Could not find chapter {start_chapter}")
                 return False
 
-            print(f"🎯 Starting at: {start_chapter_url}")
+            print(f"🎯 Starting at chapter {start_chapter}: {start_chapter_url}")
 
-            # 2. Navigate to the start chapter
+            # 2. Navigate to start chapter - userscript will auto-run on this page
             await page.goto(start_chapter_url, wait_until="domcontentloaded", timeout=120000)
             await page.wait_for_timeout(5000)
 
-            # 3. Inject the userscript code directly
-            print("💉 Injecting userscript logic...")
+            # 3. Inject the EXACT userscript (it will auto-build panel on this chapter page)
+            print("💉 Injecting userscript...")
             await page.add_script_tag(content=USERSCRIPT_CODE)
-            await page.wait_for_timeout(3000)  # Wait for panel to build (setTimeout 1800ms in script)
-
-            # Force panel creation via exposed API
-            print("🔨 Forcing panel build...")
-            await page.evaluate("""() => {
-                if (window.__TMTL_API__ && window.__TMTL_API__.buildPanel) {
-                    window.__TMTL_API__.buildPanel();
-                }
-            }""")
             await page.wait_for_timeout(3000)
 
-            # 4. Wait for panel to be fully rendered, then configure and auto-start
-            print("⚙️ Waiting for panel to be ready...")
-            panel_ready = False
-            for attempt in range(10):
-                try:
-                    result = await page.evaluate("""() => {
-                        const panel = document.getElementById('tmtl-panel-v7');
-                        const startBtn = document.getElementById('tmtl-start');
-                        const stopInput = document.getElementById('tmtl-stopcn');
-                        return {
-                            panelExists: !!panel,
-                            startBtnExists: !!startBtn,
-                            stopInputExists: !!stopInput,
-                            panelVisible: panel ? panel.style.display !== 'none' : false
-                        };
-                    }""")
-                    if result and result.get('panelExists') and result.get('startBtnExists') and result.get('stopInputExists'):
-                        panel_ready = True
-                        print(f"✅ Panel ready (attempt {attempt+1})")
-                        break
-                except:
-                    pass
-                print(f"   Waiting for panel... attempt {attempt+1}/10")
-                await page.wait_for_timeout(1000)
-
-            if not panel_ready:
-                print("⚠️ Panel not fully ready, continuing anyway...")
-
-            # 5. Configure via exposed API
+            # 4. Configure stop chapter & delay, then auto-start
             print(f"⚙️ Configuring: stop at ch {end_chapter}, delay 3000ms")
             await page.evaluate(f"""() => {{
                 if (window.__TMTL_API__) {{
                     window.__TMTL_API__.setConfig({end_chapter}, 3000);
                 }}
-                // Also set directly as fallback
                 const stopInput = document.getElementById('tmtl-stopcn');
                 const delayInput = document.getElementById('tmtl-delay');
                 if (stopInput) stopInput.value = {end_chapter};
@@ -478,36 +435,24 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
             }}""")
             await page.wait_for_timeout(1000)
 
-            # 6. Start collection - try multiple ways
+            # 5. Start collection
             print("▶ Starting collection...")
             for attempt in range(5):
                 try:
-                    # Try via API
                     await page.evaluate("""() => {
                         if (window.__TMTL_API__ && window.__TMTL_API__.start) {
                             window.__TMTL_API__.start();
                         }
                     }""")
-
-                    # Also try clicking the button directly
                     await page.evaluate("""() => {
                         const btn = document.getElementById('tmtl-start');
-                        if (btn && btn.style.display !== 'none') {
-                            btn.click();
-                            return true;
-                        }
-                        return false;
+                        if (btn && btn.style.display !== 'none') btn.click();
                     }""")
-
                     await page.wait_for_timeout(2000)
 
-                    # Check if collection started
                     status = await page.evaluate("""() => {
                         if (window.__TMTL_API__) {
-                            return {
-                                status: window.__TMTL_API__.getStatus(),
-                                count: window.__TMTL_API__.getCollectedCount()
-                            };
+                            return { status: window.__TMTL_API__.getStatus(), count: window.__TMTL_API__.getCollectedCount() };
                         }
                         return null;
                     }""")
@@ -515,37 +460,30 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
                     if status and ('Collecting' in str(status.get('status', '')) or status.get('count', 0) > 0):
                         print("✅ Collection started!")
                         break
-
-                    print(f"   Attempt {attempt+1}/5 - waiting for collection to start...")
+                    print(f"   Attempt {attempt+1}/5 - waiting...")
                     await page.wait_for_timeout(2000)
                 except Exception as e:
                     print(f"   Attempt {attempt+1} error: {e}")
                     await page.wait_for_timeout(2000)
 
-            # 6. Poll for completion with 5-minute hard limit
+            # 6. Poll for completion (userscript handles navigation between chapters)
             print("⏳ Waiting for collection to complete (max 5 minutes)...")
-            max_wait = 5 * 60 * 1000  # 5 minutes hard limit
-            poll_interval = 10000  # 10 seconds
+            max_wait = 5 * 60 * 1000
+            poll_interval = 10000
             start_time = asyncio.get_event_loop().time() * 1000
-            last_count = 0
-            timeout_reached = False
 
             while True:
                 await page.wait_for_timeout(poll_interval)
 
-                # Check if 5 minutes elapsed
                 elapsed = asyncio.get_event_loop().time() * 1000 - start_time
                 if elapsed >= max_wait:
-                    print("⏰ 5-minute limit reached, stopping...")
-                    timeout_reached = True
+                    print("⏰ 5-minute limit reached")
                     break
 
-                # Check status via API
                 result = await page.evaluate("""() => {
                     if (window.__TMTL_API__) {
-                        const status = window.__TMTL_API__.getStatus();
                         return {
-                            status: status || 'panel not ready',
+                            status: window.__TMTL_API__.getStatus(),
                             count: window.__TMTL_API__.getCollectedCount(),
                             collected: window.__TMTL_API__.getCollected()
                         };
@@ -560,21 +498,15 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
 
                     print(f"   Status: {status_text} | Collected: {collected_count}")
 
-                    if collected_count > last_count:
-                        last_count = collected_count
-
                     if '✅' in status_text or 'Done' in status_text or 'Reached stop chapter' in status_text:
                         print("✅ Collection complete!")
-                        # Save the collected data
                         if collected_data and len(collected_data) > 0:
                             safe_title = slugify(f"novel_{book_id}") or "novel"
                             filename = OUTPUT_DIR / f"{safe_title}_ch{start_chapter}_to_{end_chapter}.txt"
-
                             with open(filename, "w", encoding="utf-8") as f:
                                 sep = '═' * 70
                                 for ch in collected_data:
                                     f.write(f"{sep}\n{ch['title']}\n{sep}\n\n{ch['content']}\n\n\n")
-
                             print(f"✅ Saved to: {filename}")
                             return True
                         break
@@ -592,38 +524,6 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
                             return True
                         break
 
-                    if collected_count >= (end_chapter - start_chapter + 1):
-                        print("✅ Reached target chapter count!")
-                        if collected_data and len(collected_data) > 0:
-                            safe_title = slugify(f"novel_{book_id}") or "novel"
-                            filename = OUTPUT_DIR / f"{safe_title}_ch{start_chapter}_to_{end_chapter}.txt"
-                            with open(filename, "w", encoding="utf-8") as f:
-                                sep = '═' * 70
-                                for ch in collected_data:
-                                    f.write(f"{sep}\n{ch['title']}\n{sep}\n\n{ch['content']}\n\n\n")
-                            print(f"✅ Saved to: {filename}")
-                            return True
-                        break
-
-                if timeout_reached:
-                    print("⏰ 20-minute limit reached, saving whatever was collected...")
-                    # Try to save whatever we have
-                    result = await page.evaluate("""() => {
-                        if (window.__TMTL_API__) return window.__TMTL_API__.getCollected();
-                        return [];
-                    }""")
-                    if result and len(result) > 0:
-                        safe_title = slugify(f"novel_{book_id}") or "novel"
-                        filename = OUTPUT_DIR / f"{safe_title}_ch{start_chapter}_to_{end_chapter}.txt"
-                        with open(filename, "w", encoding="utf-8") as f:
-                            sep = '═' * 70
-                            for ch in result:
-                                f.write(f"{sep}\n{ch['title']}\n{sep}\n\n{ch['content']}\n\n\n")
-                        print(f"✅ Saved partial ({len(result)} chapters) to: {filename}")
-                        return True
-                    print("❌ No chapters collected within 20 minutes")
-                    break
-
             return False
 
         except Exception as e:
@@ -638,11 +538,9 @@ async def main():
     if len(sys.argv) < 4:
         print("Usage: python tampermonkey_downloader.py <novel_url> <start_chapter> <end_chapter>")
         sys.exit(1)
-
     novel_url = sys.argv[1]
     start_chapter = int(sys.argv[2])
     end_chapter = int(sys.argv[3])
-
     success = await run(start_chapter, end_chapter, novel_url)
     sys.exit(0 if success else 1)
 
