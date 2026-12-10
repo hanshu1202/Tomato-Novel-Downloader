@@ -322,7 +322,7 @@ async def run(start_chapter: int, end_chapter: int, novel_url: str):
                 # Navigate to next chapter
                 print(f"   → Navigating to next chapter...")
                 await page.goto(next_btn_href, wait_until="domcontentloaded", timeout=120000)
-                await page.wait_for_timeout(5000)  # 5 second delay between chapters to avoid rate limits
+                await page.wait_for_timeout(2500)  # 2.5 second delay between chapters
 
             # 5. Save collected chapters
             if collected:
